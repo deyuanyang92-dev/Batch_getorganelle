@@ -1,0 +1,171 @@
+"""
+batch_getorganelle Snakefile
+Compatible with Snakemake v5 / v7 / v8.
+
+─── Direct usage (pure Snakemake) ────────────────────────────────────────────
+  # local
+  snakemake --snakefile /path/to/Snakefile --configfile config.yaml --cores 32
+
+  # cluster (v7 profile)
+  snakemake --snakefile /path/to/Snakefile --configfile config.yaml \
+      --profile slurm --jobs 200
+
+  # cluster (v8 executor plugin)
+  snakemake --snakefile /path/to/Snakefile --configfile config.yaml \
+      --executor slurm --jobs 200
+
+─── Generated usage (batch_getorganelle --backend snakemake) ─────────────────
+  batch_getorganelle assembly -i reads/ -o out/ -F embplant_pt \
+      --backend snakemake [--cluster slurm] [--snakemake_jobs 200]
+"""
+
+import types
+import logging
+from pathlib import Path
+
+# ── import core package ───────────────────────────────────────────────────────
+try:
+    from batch_getorganelle.core.detect   import detect_samples, parse_sample_list, parse_finished_samples
+    from batch_getorganelle.core.assembly import build_assembly_cmd
+    from batch_getorganelle.core.clean    import clean_intermediates
+    from batch_getorganelle.core.summary  import do_summary, do_qc_summary
+except ImportError as _e:
+    raise SystemExit(
+        f"batch_getorganelle package not importable: {_e}\n"
+        "Install with:  pip install batch-getorganelle"
+    )
+
+logging.basicConfig(level=logging.INFO,
+                    format="%(asctime)s [%(levelname)s] %(message)s")
+
+# ── config ────────────────────────────────────────────────────────────────────
+INPUT_DIR  = Path(config["input_dir"])
+OUTPUT_DIR = Path(config["output_dir"])
+R1_SUFFIX  = config["suffix_fq"][0]
+R2_SUFFIX  = config["suffix_fq"][1]
+
+# ── build sample dict ─────────────────────────────────────────────────────────
+_sl_path = config.get("sample_list")
+_fs_path = config.get("finished_samples")
+
+if _sl_path and Path(_sl_path).is_file():
+    _sl_resolved, _sl_names = parse_sample_list(
+        Path(_sl_path), R1_SUFFIX, R2_SUFFIX, INPUT_DIR
+    )
+    # merge: plain names resolved later in get_fq; absolute paths already resolved
+    _all_samples = {n: None for n in _sl_names}
+    _all_samples.update(_sl_resolved)
+else:
+    _all_samples = detect_samples(INPUT_DIR, R1_SUFFIX, R2_SUFFIX)
+
+if _fs_path and Path(_fs_path).is_file():
+    _finished = parse_finished_samples(Path(_fs_path))
+    _all_samples = {k: v for k, v in _all_samples.items() if k not in _finished}
+
+SAMPLES = list(_all_samples.keys())
+
+if not SAMPLES:
+    raise SystemExit(
+        "[Snakefile] No samples found. "
+        "Check input_dir, suffix_fq, and sample_list in config."
+    )
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def _fq(sample, read):
+    """Return absolute path for R1 (read='1') or R2 (read='2') of sample."""
+    entry = _all_samples[sample]
+    if entry is None:
+        suffix = R1_SUFFIX if read == "1" else R2_SUFFIX
+        return str(INPUT_DIR / f"{sample}{suffix}")
+    return str(entry[0] if read == "1" else entry[1])
+
+
+def _args_ns(threads):
+    """Build a SimpleNamespace mimicking argparse args for build_assembly_cmd."""
+    return types.SimpleNamespace(
+        F  = config["F"],
+        R  = config["R"],
+        t  = threads,
+        k  = config["k"],
+        w                         = config.get("w"),
+        P                         = config.get("P"),
+        max_reads                 = config.get("max_reads"),
+        reduce_reads_for_coverage = config.get("reduce_reads_for_coverage"),
+        max_extending_len         = config.get("max_extending_len"),
+        expected_max_size         = config.get("expected_max_size"),
+        expected_min_size         = config.get("expected_min_size"),
+        min_quality_score         = config.get("min_quality_score"),
+        memory_save               = config.get("memory_save", False),
+        all_data                  = config.get("all_data", False),
+        anti_seed                 = config.get("anti_seed"),
+        prefix                    = config.get("prefix"),
+        extra_args                = config.get("extra_args", []),
+    )
+
+
+# ── rules ─────────────────────────────────────────────────────────────────────
+
+rule all:
+    input:
+        expand(str(OUTPUT_DIR / "{sample}" / ".done"), sample=SAMPLES),
+        str(OUTPUT_DIR / "summary_all.fasta"),
+
+
+rule assembly:
+    """Run GetOrganelle for one sample."""
+    input:
+        fq1 = lambda wc: _fq(wc.sample, "1"),
+        fq2 = lambda wc: _fq(wc.sample, "2"),
+    output:
+        flag = touch(str(OUTPUT_DIR / "{sample}" / ".done")),
+    threads: config.get("threads_per_sample", config.get("t", 8))
+    resources:
+        mem_mb = config.get("mem_mb_per_sample", 16000),
+    run:
+        import subprocess
+        from batch_getorganelle.core.status import is_sample_incomplete
+        run_out     = OUTPUT_DIR / wildcards.sample
+        seed_fasta  = Path(config["seed"])  if config.get("seed")  else None
+        label_fasta = Path(config["genes"]) if config.get("genes") else None
+        resume_flag = (
+            config.get("resume", True)
+            and is_sample_incomplete(run_out)
+        )
+        ns  = _args_ns(threads)
+        cmd = build_assembly_cmd(
+            Path(input.fq1), Path(input.fq2), run_out, ns,
+            seed_fasta, label_fasta, resume=resume_flag,
+        )
+        print(f"[CMD] {' '.join(cmd)}", flush=True)
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        for line in proc.stdout:
+            print(line.rstrip(), flush=True)
+        proc.stdout.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(
+                f"get_organelle_from_reads.py failed (rc={rc}) for {wildcards.sample}"
+            )
+
+        if config.get("clean_intermediates", True):
+            clean_intermediates(run_out)
+
+
+rule summary:
+    """Merge all *.path_sequence.fasta into a single summary file."""
+    input:
+        expand(str(OUTPUT_DIR / "{sample}" / ".done"), sample=SAMPLES),
+    output:
+        str(OUTPUT_DIR / "summary_all.fasta"),
+    run:
+        do_summary(OUTPUT_DIR, Path(output[0]))
+        do_qc_summary(OUTPUT_DIR, OUTPUT_DIR / "qc_summary.tsv")

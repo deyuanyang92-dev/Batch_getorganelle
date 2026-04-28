@@ -1,0 +1,112 @@
+# ============================================================
+#  batch_getorganelle 运行配置文件
+#  使用方法：batch_getorganelle -c run.yaml
+#           batch_getorganelle -c run.yaml --backend snakemake
+#           命令行参数会覆盖此文件中的值
+# ============================================================
+
+
+# ──────────────────────────────────────────────────────────
+# 输入 / 输出
+# ──────────────────────────────────────────────────────────
+
+input_dir:  "/home/deyuan/Data/23001_2p"    # reads 根目录（必填）
+output_dir: "/home/deyuan/Data/results"      # 结果输出目录（必填）
+
+
+# ──────────────────────────────────────────────────────────
+# 样本（三选一；都省略则自动扫描 input_dir）
+# ──────────────────────────────────────────────────────────
+
+# 方式1：直接列出样本名（推荐小批量）
+samples:
+  - "23001-1"
+  - "23001-2"
+  - "23001-3"
+  - "23001-4"
+  - "23001-6"
+  - "23001-7"
+  - "23001-8"
+
+# 方式2：文本文件，每行一个样本名（推荐大批量；与 samples 二选一）
+# sample_list: "/path/to/samples.txt"
+
+# 方式3：都注释掉 → 自动扫描 input_dir 下所有 paired reads
+
+# reads 文件后缀（R1 / R2）
+suffix_fq:
+  - "_R1.fq.gz"              # 默认：_1.clean.fq.gz
+  - "_R2.fq.gz"              # 默认：_2.clean.fq.gz
+
+
+# ──────────────────────────────────────────────────────────
+# GetOrganelle 参数（全局默认值，所有轮次共用；各轮可单独覆盖）
+# ──────────────────────────────────────────────────────────
+
+F: "embplant_pt"             # 目标基因组类型（必填）
+                             #   embplant_pt   植物叶绿体（默认，内置种子库）
+                             #   embplant_mt   植物线粒体（建议 R: "50"）
+                             #   embplant_nr   植物核糖体（建议 R: "10"）
+                             #   animal_mt     动物线粒体
+                             #   fungus_mt     真菌线粒体
+                             #   anonym        自定义目标（必须同时填 seed 和 genes）
+
+R: "15"                      # 延伸最大轮次（默认 15；线粒体建议 50）
+t: 16                        # 每样本 SPAdes 线程数（默认 8）
+k: "21,45,65,85,105"         # SPAdes kmer 列表，逗号分隔（默认 21,45,65,85,105）
+
+all_data: false              # 是否使用全量 reads（默认 false）
+                             #   false → 约 1500 万 reads（GetOrganelle 内部默认）
+                             #   true  → 全部 reads，不做降采样
+
+# 以下参数通常不需要修改，null = 使用 GetOrganelle 内部默认值
+w:                     null  # word size（null=自动；0.0~1.0=比例；整数=绝对值）
+P:                     null  # pre-grouping 上限（null=200000；0=关闭）
+max_reads:             null  # 最大采样 reads 数（null=15000000；"inf"=全部）
+reduce_reads_for_coverage: null   # 覆盖削减倍数（null=500；"inf"=关闭）
+max_extending_len:     null  # 每轮延伸长度上限（null=不限；anonym 建议 100）
+expected_max_size:     null  # 目标基因组最大长度 bp（null=不限）
+expected_min_size:     null  # 目标基因组最小长度 bp（null=不限）
+min_quality_score:     null  # reads 质量过滤 Phred 值（null=1）
+memory_save:          false  # 低内存模式（true=开启，内存 <8G 时使用）
+
+# seed / label 数据库
+# embplant_pt / embplant_mt 等内置类型通常不需要填，使用 GetOrganelle 内置库
+seed:  null                  # null=内置库  /  "ref.fasta"  /  ["a.fasta","b.gb"]
+genes: null                  # null=内置库  /  "genes.fasta"（anonym 模式必须填）
+ref_gb: []                   # GB 参考文件，自动生成 seed + label（[]=不使用）
+                             #   示例：["/path/ref1.gb", "/path/ref2.gb"]
+
+
+# ──────────────────────────────────────────────────────────
+# 运行控制
+# ──────────────────────────────────────────────────────────
+
+max_tasks:           6       # 最大并行样本数（默认 4；建议 = 总核心数 ÷ t）
+iter_rounds:         2       # 迭代组装总轮次（默认 1）
+stop_at_circular:    true    # 获得环形结果后自动停止迭代（默认 true）
+                             #   true  → 第1轮已成环则跳过第2轮（节省时间）
+                             #   false → 强制跑完全部轮次
+resume:              true    # 断点续跑（默认 true；对未完成样本追加 --continue）
+clean_intermediates: true    # 自动清理中间文件（默认 true；false=保留调试）
+finished_samples:    null    # 已完成样本列表文件（这批样本始终跳过，null=不用）
+backend:           "python"  # 执行后端：python（默认）/ snakemake / auto
+
+
+# ──────────────────────────────────────────────────────────
+# 第 2 轮参数覆盖（仅填与全局不同的参数；未填项沿用全局值）
+# ──────────────────────────────────────────────────────────
+
+round_2:
+  all_data: true             # 第2轮用全量 reads（全局是 false）
+  R: "10"                    # 第2轮减少延伸轮次（全局是 15）
+
+
+# ──────────────────────────────────────────────────────────
+# 第 3 轮参数覆盖（iter_rounds: 3 时生效；iter_rounds: 2 时忽略）
+# ──────────────────────────────────────────────────────────
+
+# round_3:
+#   all_data: true
+#   R: "10"
+#   sample_list: "/path/to/failed_samples.txt"  # 第3轮只跑失败的样本

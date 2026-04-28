@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "genome-skimming-suite"
+version = "0.1.0"
+description = "Shallow-sequencing organelle genome assembly suite (MT/NR/BUSCO)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = {text = "MIT"}
+dependencies = []
+
+[project.optional-dependencies]
+gb    = ["biopython"]
+snake = ["snakemake", "pyyaml"]
+all   = ["biopython", "snakemake", "pyyaml"]
+
+[project.scripts]
+gss = "genome_skimming_suite.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"genome_skimming_suite.workflow" = ["Snakefile", "*.yaml", "*.smk"]

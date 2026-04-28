@@ -1,0 +1,26 @@
+
+
+
+reads_dir:  '/home/deyuan/Data/23001_2p'
+samples: [ '23001-3', '23001-7', '23001-2', '23001-8', '23001-1', '23001-6', '23001-4' ] #如果没有提供自动从reads_dir 中获取
+result_dir:  '/home/deyuan/Data/23001_2p'
+--finished_samples: ""
+--sample_list : ""
+--all_data : ""  #default no
+--iter_rounds: "2" #default 1
+--ref_gb : ""
+--suffix_fq: " _R1.fq.gz _R2.fq.gz"  #兼容，；空格
+ --max_tasks："6"
+-t: 16 #线程数thread_number
+
+-k：21,45,65,85,105 #kmer
+
+##2rd round parameters
+
+--all_data：”yes“
+-R：”10“
+--sample_list : "" ##支持列表，支持提供文本，每行一个
+
+##3rd round parameters
+--all_data：”yes“
+-R：”10“
